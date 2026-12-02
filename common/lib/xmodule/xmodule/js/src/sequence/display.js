@@ -479,9 +479,24 @@
             }
             var progressUrl = this.ajaxUrl + '/update_progress';
             $.postWithPrefix(progressUrl, function(data) {
-                if (data.progress) {
-                    $('#progress-percentage').html(data.progress + '% complete');
-                    $('#progress-percentage-span').css('width', data.progress + '%');
+                var $progressCard = $('#course-progress-status');
+                if (!data || typeof data.progress !== 'number' || !$progressCard.length) {
+                    return;
+                }
+                $('#progress-percentage').text(data.progress + '% complete');
+                $('#progress-percentage-span').css('width', data.progress + '%');
+                $progressCard.find('.progress-ring-label').text(data.progress + '%');
+                $progressCard.find('.progress-ring-value').attr('stroke-dashoffset', function() {
+                    return (this.getAttribute('stroke-dasharray') * (100 - data.progress) / 100).toFixed(2);
+                });
+                $progressCard.find('.progress-count').text(data.completed + ' of ' + data.total + ' activities');
+                $progressCard.closest('.pro-tab').toggleClass('is-complete', data.is_complete);
+                if (data.show_certificate) {
+                    $progressCard.find('.progress-details-link').text('Get Certificate');
+                    if (data.certificate_url) {
+                        $progressCard.closest('.pro-tab').attr({href: data.certificate_url, target: '_blank'});
+                        $progressCard.find('.progress-new-window').text(', opens in a new window');
+                    }
                 }
             });
         };

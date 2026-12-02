@@ -25,6 +25,7 @@ from waffle.models import Switch
 
 from course_modes.models import CourseMode, format_course_price
 from lms.djangoapps.commerce.utils import EcommerceService
+from lms.djangoapps.certificates import api as certs_api
 from lms.djangoapps.course_api.blocks.serializers import BlockDictSerializer
 from lms.djangoapps.course_api.blocks.transformers.blocks_api import BlocksAPITransformer
 import lms.djangoapps.course_blocks.api as course_blocks_api
@@ -604,22 +605,78 @@ def get_course_progress_percentage(request, course_key):
     return _calculate_progress_for_block(get_progress_information(request, course_key))
 
 
+def _get_progress_card_data(block_info):
+    total = block_info['total_blocks']
+    completed = min(block_info['total_completed_blocks'], total)
+    is_complete = total > 0 and completed == total
+    progress = int(_calculate_percentage(completed, total))
+    if not is_complete:
+        # rounding can turn e.g. 249/250 into 100, which should not read as complete
+        progress = min(progress, 99)
+
+    return {
+        'progress': progress,
+        'completed': completed,
+        'total': total,
+        'is_complete': is_complete,
+    }
+
+
+def _get_progress_card_certificate(user, course_key):
+    """
+    Decide whether the progress card of a learner who completed the course offers their certificate.
+
+    Only verified learners in a course with an active certificate get the offer. The url stays None until the
+    certificate is issued, so the card keeps pointing at the progress page where it can be requested.
+
+    :return: (tuple) show_certificate (bool), certificate_url (str or None)
+    """
+    course_key = CourseKey.from_string(course_key)
+    mode, is_active = CourseEnrollment.enrollment_mode_for_user(user, course_key)
+    if not is_active or mode not in CourseMode.VERIFIED_MODES:
+        return False, None
+    if not CourseOverview.get_from_id(course_key).has_any_active_web_certificate:
+        return False, None
+
+    certificate_status = certs_api.certificate_downloadable_status(user, course_key)
+    return True, certificate_status['download_url'] if certificate_status['is_downloadable'] else None
+
+
+def get_course_progress_card_data(request, course_key):
+    """
+    get the numbers shown on the courseware sidebar progress card for a given course key
+    :param request: (HttpRequest) request object
+    :param course_key: (str) course key
+
+    :return: (dict) progress percentage (int), completed and total activity counts (int), is_complete (bool),
+             show_certificate (bool) and certificate_url (str or None)
+    """
+
+    progress_card_data = _get_progress_card_data(get_progress_information(request, course_key))
+    show_certificate, certificate_url = False, None
+    if progress_card_data['is_complete']:
+        show_certificate, certificate_url = _get_progress_card_certificate(request.user, course_key)
+    progress_card_data.update({'show_certificate': show_certificate, 'certificate_url': certificate_url})
+
+    return progress_card_data
+
+
 def get_and_save_course_progress(course_key, user_id):
-    """Calculate and save a learner's progress"""
+    """Calculate and save a learner's progress, returning the sidebar progress card data"""
     # from .models import CourseProgressStats
 
     user = User.objects.get(id=user_id)
     request = RequestFactory().request()
     request.user = user
 
-    progress_percentage = get_course_progress_percentage(request, course_key)
+    progress_card_data = get_course_progress_card_data(request, course_key)
 
     # TODO uncomment this when we are able to handle user tab closing without clicking next to save progress
     # CourseProgressStats.objects.filter(enrollment__user=user, enrollment__course=course_key).update(
-    #     progress=progress_percentage
+    #     progress=progress_card_data['progress']
     # )
 
-    return progress_percentage
+    return progress_card_data
 
 
 def get_rtl_class(course_language):

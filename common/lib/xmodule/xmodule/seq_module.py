@@ -241,9 +241,7 @@ class SequenceModule(SequenceFields, ProctoringFields, XModule):
         elif dispatch == 'update_progress':
             from openedx.features.pakx.lms.overrides.utils import get_and_save_course_progress
 
-            return json.dumps({
-                'progress': get_and_save_course_progress(text_type(self.course_id), self.runtime.user_id)
-            })
+            return json.dumps(get_and_save_course_progress(text_type(self.course_id), self.runtime.user_id))
         elif dispatch == 'metadata':
             context = {'exclude_units': True}
             prereq_met = True
