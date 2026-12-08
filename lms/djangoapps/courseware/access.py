@@ -277,6 +277,14 @@ def _can_enroll_courselike(user, courselike):
         debug("Deny: invitation only")
         return ACCESS_DENIED
 
+    # Misconfigured course: enrollment closes before the upgrade (verified mode) deadline.
+    from course_modes.models import CourseMode
+    verified_mode = CourseMode.verified_mode_for_course(course_key, include_expired=True)
+    upgrade_deadline = verified_mode and verified_mode.expiration_datetime
+    if courselike.enrollment_end and upgrade_deadline and courselike.enrollment_end < upgrade_deadline:
+        debug("Deny: enrollment_end is before the upgrade deadline")
+        return ACCESS_DENIED
+
     now = datetime.now(UTC)
     enrollment_start = courselike.enrollment_start or datetime.min.replace(tzinfo=UTC)
     enrollment_end = courselike.enrollment_end or datetime.max.replace(tzinfo=UTC)
