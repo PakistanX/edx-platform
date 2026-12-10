@@ -488,15 +488,23 @@ def _serialize_course_block_structure(request, course_key, course_block_structur
 
     Returns:
         course_block_structure_serializer.data: Serialized course block structure
-        block_keys (list): list of block keys in given course structure
+        block_keys (set): keys of the completable blocks the user can access, i.e. the blocks
+            that block_counts counts. Completions are only counted for these blocks.
     """
 
-    block_types, block_keys = _get_block_types_and_keys(course_block_structure)
-    transformers = BlockStructureTransformers(course_blocks_api.get_course_block_access_transformers(request.user))
-    transformers.usage_info = CourseUsageInfo(course_key, request.user, allow_start_dates_in_future=True)
-    transformers += [
+    block_types, _ = _get_block_types_and_keys(course_block_structure)
+    usage_info = CourseUsageInfo(course_key, request.user, allow_start_dates_in_future=True)
+    # Apply the user's access rules first, so the keys below match the blocks block_counts counts
+    # (hidden, other-cohort or unselected library blocks are left out of both).
+    access_transformers = BlockStructureTransformers(
+        course_blocks_api.get_course_block_access_transformers(request.user), usage_info
+    )
+    access_transformers.transform(course_block_structure)
+    _, block_keys = _get_block_types_and_keys(course_block_structure)
+
+    transformers = BlockStructureTransformers([
         BlocksAPITransformer(block_types_to_count=block_types, requested_student_view_data=set([]), depth=0)
-    ]
+    ], usage_info)
     transformers.transform(course_block_structure)
     serializer_context = {
         'request': request,
@@ -561,7 +569,8 @@ def get_progress_information(request, course_key):
         'total_blocks': total_blocks,
         'total_completed_blocks': total_completed_blocks,
         'total_block_types': total_block_types,
-        'total_completed_block_types': total_completed_block_types
+        'total_completed_block_types': total_completed_block_types,
+        'counted_block_keys': course_blocks_keys,
     }
 
     return block_info
@@ -583,7 +592,17 @@ def get_progress_statistics_by_block_types(request, course_key):
 
 
 def _calculate_percentage(completed_count, total_count):
-    return format((completed_count / total_count) * 100, '.0f') if total_count > 0 else total_count
+    """
+    Whole-number percentage string, e.g. '67'. Never above '100', and '100' only when every block is
+    complete: 199/200 reads '99', not a rounded-up '100'.
+    """
+    if total_count <= 0:
+        return total_count
+    completed_count = min(completed_count, total_count)
+    percentage = int(format((completed_count / total_count) * 100, '.0f'))
+    if completed_count < total_count:
+        percentage = min(percentage, 99)
+    return str(percentage)
 
 
 def _calculate_progress_for_block(block_info):

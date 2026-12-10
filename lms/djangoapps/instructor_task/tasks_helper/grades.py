@@ -61,6 +61,7 @@ from openedx.features.pakx.lms.overrides.utils import (
     CORE_BLOCK_TYPES,
     PROBLEM_BLOCK_TYPES,
     VIDEO_BLOCK_TYPES,
+    _calculate_percentage,
     create_dummy_request,
     get_progress_statistics_by_block_types,
 )
@@ -1487,16 +1488,20 @@ class CourseGradeReport(object):
                 )
                 cohort_cache[group_key] = {
                     'total_bt': block_info['total_block_types'],
+                    'counted_keys': block_info['counted_block_keys'],
                     'tree': structure_tree,
                 }
             cached = cohort_cache[group_key]
             total_bt = cached['total_bt']
+            # Only completions on the group's visible blocks count, as in get_progress_information.
             total_completed_bt = self._completed_block_types_from_types(
-                bulk_completion_types.get(user.id, []),
+                block_type
+                for block_key, block_type in bulk_completion_types.get(user.id, [])
+                if block_key in cached['counted_keys']
             )
             total_blocks = sum(total_bt.values())
             total_done = sum(total_completed_bt.values())
-            user_progress = float(format((total_done / total_blocks) * 100, '.0f')) if total_blocks else 0.0
+            user_progress = float(_calculate_percentage(total_done, total_blocks)) if total_blocks else 0.0
             if cached['tree']:
                 tree = copy.deepcopy(cached['tree'])
                 self._overlay_completion(tree, bulk_completion_keys.get(user.id, set()))
@@ -1553,8 +1558,8 @@ class CourseGradeReport(object):
     def _bulk_completions_with_types(course_key, users):
         """
         One query for the whole batch. Returns two dicts:
-          keys:  {user_id: set(completed block-key strings)}  -- for unit overlay
-          types: {user_id: [completed block_type, ...]}        -- for block-type counts
+          keys:  {user_id: set(completed block-key strings)}      -- for unit overlay
+          types: {user_id: [(block_key, block_type), ...]}       -- for block-type counts
         """
         rows = BlockCompletion.objects.filter(
             user_id__in=[u.id for u in users],
@@ -1564,8 +1569,9 @@ class CourseGradeReport(object):
         types = defaultdict(list)
         for user_id, block_key, block_type, completion in rows:
             # total_completed_block_types (types) counts BlockCompletion row
-            # existence, matching the legacy get_progress_information aggregate.
-            types[user_id].append(block_type)
+            # existence, matching the get_progress_information aggregate; the key
+            # lets the caller keep only blocks visible to the learner's group.
+            types[user_id].append((block_key, block_type))
             # Unit completion (keys) requires a truthy completion value, matching
             # get_course_outline_block_tree's recurse_mark_complete.
             if completion:
